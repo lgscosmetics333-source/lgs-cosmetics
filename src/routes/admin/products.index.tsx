@@ -54,7 +54,7 @@ function Page() {
         setError("");
         const allProducts: Product[] = [];
         for (let page = 1; ; page += 1) {
-          const response = await fetch(`${ADMIN_API_BASE}/api/products?limit=100&page=${page}`);
+          const response = await fetch(`${ADMIN_API_BASE}/api/products/admin/base?limit=100&page=${page}`, { headers: { Authorization: `Bearer ${token}` } });
           const data = await response.json();
           if (!response.ok || !data.success || !Array.isArray(data.data)) {
             throw new Error("Unable to load products. Check that the backend and database are running.");
@@ -75,7 +75,7 @@ function Page() {
     return () => {
       active = false;
     };
-  }, [reload]);
+  }, [reload, token]);
 
   async function handleDelete(productId: number) {
     if (!token) return;

@@ -8,6 +8,8 @@ import { uploadsDirectory } from "./config/paths.js";
 import { initializeDatabase } from "./config/database.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
 import { authRoutes } from "./routes/authRoutes.js";
+import { applyCatalogOffer, readCatalogOffer } from "./services/catalogOfferService.js";
+import { catalogOfferRoutes } from "./routes/catalogOfferRoutes.js";
 import { productRoutes } from "./routes/productRoutes.js";
 import { productCategoryRoutes } from "./routes/productCategoryRoutes.js";
 import { blogRoutes } from "./routes/blogRoutes.js";
@@ -31,10 +33,14 @@ export async function readServerCatalog(resource) {
   const model = resource === "products" ? Product : resource === "product-categories" ? ProductCategory : resource === "blogs" ? Blog : null;
   if (!model) throw new Error("Unsupported catalog resource");
   const include = resource === "products" ? [{ model: ProductCategory, as: "category" }, { model: ProductImage, as: "images" }] : resource === "blogs" ? [{ model: BlogCategory, as: "category" }] : [];
+  const offer = resource === "products" ? await readCatalogOffer() : null;
   const items = [];
   for (let offset = 0; ; offset += 100) {
     const { rows, count } = await model.findAndCountAll({ where: resource === "blogs" ? { status: "Published" } : {}, include, limit: 100, offset, order: [["createdAt", "DESC"]], distinct: true });
-    items.push(...rows.map(row => typeof row.toJSON === "function" ? row.toJSON() : row));
+    items.push(...rows.map((row) => {
+      const item = typeof row.toJSON === "function" ? row.toJSON() : row;
+      return offer ? applyCatalogOffer(offer, item) : item;
+    }));
     if (items.length >= count || rows.length === 0) return items;
   }
 }
@@ -107,6 +113,7 @@ export function createBackendApp({ frontend, publicDirectory, isReady = () => tr
 
   app.use("/api/auth", authRoutes);
   app.use("/api/products", productRoutes);
+  app.use("/api/catalog-offer", catalogOfferRoutes);
   app.use("/api/product-categories", productCategoryRoutes);
   app.use("/api/blogs", blogRoutes);
   app.use("/api/blog-categories", blogCategoryRoutes);

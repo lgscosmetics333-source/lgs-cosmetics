@@ -40,6 +40,11 @@ type ShopState = {
 
 const ShopContext = createContext<ShopState | null>(null);
 
+export function cartUnitPrice(product: Product, variant?: string) {
+  const variants = product.variants;
+  return (variant ? variants?.find((item) => item.label === variant) : variants?.[0])?.price ?? product.price;
+}
+
 const CART_KEY = "lv-cart";
 const WISH_KEY = "lv-wishlist";
 
@@ -173,8 +178,7 @@ export function ShopProvider({ children, initialProducts = null }: { children: R
       isWishlisted: (id: string) => wishlist.includes(id),
       cartCount: cart.reduce((n, l) => n + l.qty, 0),
       subtotal: lines.reduce((n, l) => {
-        const linePrice =
-          l.product.variants?.find((v) => v.label === l.line.variant)?.price ?? l.product.price;
+        const linePrice = cartUnitPrice(l.product, l.line.variant);
         return n + linePrice * l.line.qty;
       }, 0),
       lines,
@@ -203,6 +207,7 @@ function toStoreProduct(remote: any): Product {
     brand: remote.brand ?? "", category: remote.category?.slug ?? "",
     type: remote.type ?? "", subtitle: remote.subtitle ?? remote.shortDescription ?? "",
     price: Number(remote.salePrice ?? remote.price), mrp: Number(remote.price),
+    offerPercent: remote.offerPercent,
     rating: Number(remote.rating ?? 0), reviews: Number(remote.reviews ?? 0),
     image, hoverImage: galleryImages[0] || image, galleryImages,
     variants: Array.isArray(variants) ? variants : [], size: remote.size ?? "",

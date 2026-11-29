@@ -54,12 +54,13 @@ const nitro = JSON.parse(await readFile(new URL("../.output/nitro.json", import.
 assert.equal(nitro.preset, "node-middleware");
 
 const { startCombinedServer } = await import(releaseModule("hostinger.mjs"));
-const { Product, ProductCategory, Blog, SiteSetting, syncModels } = await import(
+const { Admin, Product, ProductCategory, Blog, SiteSetting, syncModels } = await import(
   releaseModule("backend/models/index.js")
 );
 const { customerAuth, customerPool } = await import(
   releaseModule("backend/config/customer-auth.js")
 );
+const { signToken } = await import(releaseModule("backend/controllers/authController.js"));
 syncModels();
 syncModels(); // Database retries must not register duplicate Sequelize aliases.
 assert.ok(Product.associations.category);
@@ -101,7 +102,12 @@ ProductCategory.findAndCountAll = async () => ({
   count: 1,
   rows: [{ slug: "skin-care", name: "Skin Care", status: "Active" }],
 });
-SiteSetting.findByPk = async () => null;
+let savedOffer;
+SiteSetting.findByPk = async (key) => key === "catalog-offer" && savedOffer ? { value: savedOffer } : null;
+SiteSetting.upsert = async ({ value }) => { savedOffer = value; };
+Product.count = async ({ where }) => where.id.filter((id) => id === product.id).length;
+const offerManager = { id: 42, email: "offer@example.invalid", role: "Offer Manager", name: "Offer fixture", status: "Active", tokenVersion: 0 };
+Admin.findByPk = async (id) => id === offerManager.id ? offerManager : null;
 
 let initialized = 0;
 let app = await startCombinedServer({
@@ -205,6 +211,25 @@ try {
     body: "{}",
   });
   assert.equal(forbidden.response.status, 401, "Admin writes must remain authenticated");
+  const offerHeaders = { Authorization: "Bearer " + signToken(offerManager), "Content-Type": "application/json" };
+  const saveOffer = (offer) => read("/api/catalog-offer", { method: "PUT", headers: offerHeaders, body: JSON.stringify(offer) });
+  assert.equal((await read("/api/catalog-offer")).response.status, 401);
+  assert.equal((await read("/api/catalog-offer", { headers: offerHeaders })).response.status, 200);
+  assert.equal((await read("/api/admin-users", { headers: offerHeaders })).response.status, 403);
+  assert.equal((await read("/api/products/1", { method: "DELETE", headers: offerHeaders })).response.status, 403);
+  const offer = { enabled: true, percent: 20, overrides: { 1: 15 } };
+  assert.equal((await saveOffer({ ...offer, percent: 101 })).response.status, 400);
+  assert.equal((await saveOffer({ ...offer, overrides: { 99: 15 } })).response.status, 400);
+  assert.equal((await saveOffer(offer)).response.status, 200);
+  const discounted = JSON.parse((await read("/api/products")).text).data[0];
+  assert.equal(discounted.offerPercent, 15);
+  assert.equal(discounted.salePrice, 254.15);
+  const discountedHome = await read("/");
+  assert.ok(discountedHome.text.includes("254.15"), "SSR must use the active offer price");
+  assert.equal((await saveOffer({ ...offer, overrides: {} })).response.status, 200);
+  assert.equal(JSON.parse((await read("/api/products")).text).data[0].salePrice, 239.2);
+  assert.equal((await saveOffer({ ...offer, enabled: false })).response.status, 200);
+  assert.equal(JSON.parse((await read("/api/products")).text).data[0].salePrice, product.salePrice);
   const session = await read("/api/customer-auth/get-session");
   assert.equal(session.response.status, 200);
   assert.equal(JSON.parse(session.text), null);

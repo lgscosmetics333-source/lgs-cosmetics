@@ -21,7 +21,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { Link, useRouter } from "@tanstack/react-router";
+import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { clearAdminSession, getAdminProfile, getAdminToken } from "@/lib/admin-session";
 import { useSiteSettings } from "@/lib/general-settings";
 import lgsLogo from "@/assets/lgs_logo.png";
@@ -30,6 +30,7 @@ const nav = [
   { group: "MAIN", label: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
   { group: "CATALOG", label: "Products", href: "/admin/products", icon: Package },
   { group: "CATALOG", label: "Categories", href: "/admin/categories", icon: FolderTree },
+  { group: "CATALOG", label: "Offers", href: "/admin/offers", icon: Tag },
   { group: "CATALOG", label: "Coupons", href: "/admin/coupons", icon: Tag },
   { group: "SALES", label: "Orders", href: "/admin/orders", icon: ShoppingBag },
   { group: "CONTENT", label: "Blogs", href: "/admin/blogs", icon: FileText },
@@ -45,6 +46,7 @@ const nav = [
 export function AdminShell({ children }: { children: ReactNode }) {
   const { site } = useSiteSettings();
   const router = useRouter();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [profile, setProfile] = useState(() => getAdminProfile());
@@ -68,7 +70,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const groups = Array.from(new Set(nav.map((item) => item.group)));
+  const offerOnly = profile.role === "Offer Manager";
+  const visibleNav = offerOnly ? nav.filter((item) => item.href === "/admin/offers") : nav;
+  const groups = Array.from(new Set(visibleNav.map((item) => item.group)));
 
   return (
     <div className="min-h-screen bg-[#f7f4ef] text-stone-900">
@@ -100,7 +104,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
                   {group}
                 </p>
               )}
-              {nav
+              {visibleNav
                 .filter((item) => item.group === group)
                 .map(({ href, label, icon: Icon }) => (
                   <Link
@@ -168,7 +172,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           </button>
         </header>
 
-        <main className="p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="p-4 sm:p-6 lg:p-8">{offerOnly && !/^\/admin\/offers\/?$/.test(pathname) ? <Link to="/admin/offers" className="underline">Go to Offers</Link> : children}</main>
       </div>
 
       {open && <div className="fixed inset-0 z-40 bg-black/30 lg:hidden" onClick={() => setOpen(false)} />}

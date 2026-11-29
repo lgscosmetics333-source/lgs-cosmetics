@@ -20,7 +20,7 @@ function normalizeBody(body) {
 }
 
 export function createCrudController(Model, options = {}) {
-  const { searchFields = [], includes = [] } = options;
+  const { searchFields = [], includes = [], transformRead } = options;
 
   return {
     async list(req, res, next) {
@@ -46,7 +46,7 @@ export function createCrudController(Model, options = {}) {
 
         res.json({
           success: true,
-          data: rows,
+          data: transformRead ? await transformRead(rows) : rows,
           pagination: {
             page,
             limit,
@@ -65,7 +65,7 @@ export function createCrudController(Model, options = {}) {
         if (!item) {
           return res.status(404).json({ success: false, message: "Record not found" });
         }
-        return res.json({ success: true, data: item });
+        return res.json({ success: true, data: transformRead ? (await transformRead([item]))[0] : item });
       } catch (error) {
         next(error);
       }

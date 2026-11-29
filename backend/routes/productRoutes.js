@@ -3,6 +3,7 @@ import { body } from "express-validator";
 import { createCrudController } from "../services/crudService.js";
 import { Product, ProductImage, ProductCategory } from "../models/index.js";
 import { requireAuth, requireAdmin } from "../middleware/auth.js";
+import { applyCatalogOffer, readCatalogOffer } from "../services/catalogOfferService.js";
 import { upload } from "../middleware/upload.js";
 
 function attachProductImages(req, _res, next) {
@@ -21,18 +22,29 @@ function attachProductImages(req, _res, next) {
   next();
 }
 
-const controller = createCrudController(Product, {
+const productOptions = {
   searchFields: ["name", "slug", "brand", "type", "subtitle", "sku"],
   includes: [
     { model: ProductCategory, as: "category" },
     { model: ProductImage, as: "images" },
   ],
+};
+const controller = createCrudController(Product, productOptions);
+const catalog = createCrudController(Product, {
+  ...productOptions,
+  async transformRead(products) {
+    if (!products.length) return products;
+    const offer = await readCatalogOffer();
+    return products.map((product) => applyCatalogOffer(offer, product));
+  },
 });
 
 export const productRoutes = Router();
 
-productRoutes.get("/", controller.list);
-productRoutes.get("/:id", controller.getById);
+productRoutes.get("/", catalog.list);
+productRoutes.get("/admin/base", requireAuth, requireAdmin, controller.list);
+productRoutes.get("/admin/base/:id", requireAuth, requireAdmin, controller.getById);
+productRoutes.get("/:id", catalog.getById);
 productRoutes.post(
   "/",
   requireAuth,

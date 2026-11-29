@@ -11,6 +11,7 @@ export type CatalogProduct = {
   shortDescription?: string;
   description?: string;
   price: string | number;
+  offerPercent?: number;
   salePrice?: string | number | null;
   stock: number;
   mainImage?: string;

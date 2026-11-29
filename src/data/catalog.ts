@@ -82,6 +82,7 @@ export type Product = {
   hoverImage: string;
   galleryImages?: string[];
   shades?: { name: string; hex: string }[];
+  offerPercent?: number;
   variants?: { label: string; size?: string; price: number; mrp?: number }[];
   size?: string;
   stock?: number;
@@ -907,7 +908,7 @@ export const products: Product[] = [...brochureSeeds, ...lgsSeeds.slice(0, 2)].m
 export const productBySlug = (slug: string) => products.find((p) => p.slug === slug);
 export const byTag = (tag: Product["tags"][number]) => products.filter((p) => p.tags.includes(tag));
 export const byCategory = (slug: string) => products.filter((p) => p.category === slug);
-export const discountOf = (p: Product) => Math.round(((p.mrp - p.price) / p.mrp) * 100);
+export const discountOf = (p: Product) => p.offerPercent ?? (p.mrp > p.price ? Math.round(((p.mrp - p.price) / p.mrp) * 100) : 0);
 
 export function searchProducts(query: string) {
   const q = query.trim().toLowerCase();

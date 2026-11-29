@@ -137,7 +137,7 @@ function Page() {
     async function loadProduct() {
       try {
         setLoadingProduct(true);
-        const response = await fetch(`${ADMIN_API_BASE}/api/products/${id}`);
+        const response = await fetch(`${ADMIN_API_BASE}/api/products/admin/base/${id}`, { headers: { Authorization: `Bearer ${token}` } });
         const data = await response.json();
         if (!active) return;
         const product = data?.data;
@@ -187,7 +187,7 @@ function Page() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, token]);
 
   useEffect(() => {
     if (!slugTouched && !isEditing) {

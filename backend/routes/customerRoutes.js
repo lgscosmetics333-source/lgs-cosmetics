@@ -1,4 +1,4 @@
-import { onlinePaymentAvailable, initiatePayment, verifyPayment } from "../services/razorpayService.js";
+import { onlinePaymentAvailable, pickupQrAvailable, initiatePickupQr, initiatePayment, verifyPayment } from "../services/razorpayService.js";
 import { Router } from "express";
 import { requireCustomer } from "../middleware/customerAuth.js";
 import { Order, OrderItem, OrderEvent } from "../models/index.js";
@@ -29,7 +29,7 @@ customerRoutes.get("/orders/:number", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 customerRoutes.get("/checkout-options", (_req, res) => {
-  res.json({ success: true, data: { onlinePaymentAvailable: onlinePaymentAvailable(), ekartEnabled: ekartEnabled() } });
+  res.json({ success: true, data: { onlinePaymentAvailable: onlinePaymentAvailable(), pickupQrAvailable: pickupQrAvailable(), ekartEnabled: ekartEnabled() } });
 });
 customerRoutes.post("/shipping-quote", async (req, res, next) => {
   try { res.json({ success: true, data: await quoteCustomerShipping(req.customer, req.body) }); }
@@ -37,4 +37,5 @@ customerRoutes.post("/shipping-quote", async (req, res, next) => {
 });
 
 customerRoutes.post("/orders/:number/payment", async (req, res, next) => { try { res.json({ data: await initiatePayment(req.customer.id, req.params.number) }); } catch (error) { next(error); } });
+customerRoutes.post("/orders/:number/pickup-qr", async (req, res, next) => { try { res.json({ data: await initiatePickupQr(req.customer.id, req.params.number) }); } catch (error) { next(error); } });
 customerRoutes.post("/orders/:number/verify-payment", async (req, res, next) => { try { await verifyPayment(req.customer.id, req.params.number, req.body); res.json({ success: true }); } catch (error) { next(error); } });

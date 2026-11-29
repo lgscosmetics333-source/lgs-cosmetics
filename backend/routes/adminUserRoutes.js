@@ -16,7 +16,7 @@ function handleError(error, next) {
 function validate(body, creating) {
   if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120) throw fail("Enter a name of up to 120 characters.");
   if (typeof body.email !== "string" || body.email.length > 180 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim())) throw fail("Enter a valid email address.");
-  if (!["Admin", "Super Admin"].includes(body.role)) throw fail("Choose a valid role.");
+  if (!["Admin", "Super Admin", "Offer Manager"].includes(body.role)) throw fail("Choose a valid role.");
   if (!["Active", "Inactive"].includes(body.status)) throw fail("Choose a valid status.");
   if (creating || body.password) {
     if (typeof body.password !== "string" || body.password.length < 8 || Buffer.byteLength(body.password, "utf8") > 72) throw fail("Use a password with at least 8 characters and at most 72 bytes.");

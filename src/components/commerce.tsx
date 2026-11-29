@@ -42,7 +42,7 @@ import {
 import { useLocation } from "@tanstack/react-router";
 import { usePageContent } from "@/lib/site-settings";
 import { useStoreCategories } from "@/lib/store-categories";
-import { useShop } from "@/lib/shop-store";
+import { cartUnitPrice, useShop } from "@/lib/shop-store";
 import { ADMIN_API_BASE, resolveImageUrl } from "@/lib/admin-api";
 import heroGlow from "@/assets/hero-glow.jpg";
 import heroFestive from "@/assets/hero_festive.png";
@@ -369,11 +369,9 @@ export function ProductCard({ p }: { p: Product }) {
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
           <b>{hasVariants ? `From ${formatINR(startingPrice)}` : formatINR(p.price)}</b>
-          {!hasVariants && (
-            <>
-              <s className="text-xs text-muted-foreground">{formatINR(p.mrp)}</s>
-              <span className="text-[10px] font-bold text-sale">{discountOf(p)}% OFF</span>
-            </>
+          {!hasVariants && p.mrp > p.price && <s className="text-xs text-muted-foreground">{formatINR(p.mrp)}</s>}
+          {(!hasVariants || Boolean(p.offerPercent)) && discountOf(p) > 0 && (
+            <span className="text-[10px] font-bold text-sale">{discountOf(p)}% OFF</span>
           )}
         </div>
         <button
@@ -1212,7 +1210,7 @@ function CartDrawer() {
                       </button>
                     </div>
                     <b className="text-sm">
-                      {formatINR((product.variants?.find((v) => v.label === line.variant)?.price ?? product.price) *
+                      {formatINR(cartUnitPrice(product, line.variant) *
                           line.qty,
                       )}
                     </b>
@@ -1440,7 +1438,7 @@ export function ProductPage({ product }: { product: Product }) {
               <>
                 <s className="text-muted-foreground">{formatINR(activeMrp)}</s>
                 <span className="font-bold text-sale">
-                  {Math.round(((activeMrp - activePrice) / activeMrp) * 100)}% OFF
+                  {product.offerPercent ?? Math.round(((activeMrp - activePrice) / activeMrp) * 100)}% OFF
                 </span>
               </>
             )}

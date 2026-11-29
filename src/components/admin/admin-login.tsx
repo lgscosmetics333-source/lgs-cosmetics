@@ -43,7 +43,7 @@ export function AdminLoginPage() {
                 throw new Error(payload.message || "Invalid login");
               }
               setAdminSession(payload.data.token, payload.data.admin);
-              router.navigate({ to: "/admin/dashboard" });
+              router.navigate({ to: payload.data.admin.role === "Offer Manager" ? "/admin/offers" : "/admin/dashboard" });
             } catch (err) {
               setError(err instanceof Error ? err.message : "Login failed");
             } finally {

@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual, createHash } from "node:crypto";
 import { Op } from "sequelize";
 import { Product, Coupon } from "../models/index.js";
+import { catalogUnitPrice, readCatalogOffer } from "./catalogOfferService.js";
 import { ekartEnabled, ekartReadiness, getEkartQuote, parcelForItems, shippingError, validPincode } from "./ekartClient.js";
 
 export const fixedDelivery = subtotal => Number(subtotal) >= 900 ? 0 : 40;
@@ -42,6 +43,7 @@ export async function quoteCustomerShipping(customer, body) {
     return { productId: i.productId, quantity: i.quantity, variant: i.variant || null };
   });
   const products = await Product.findAll({ where: { id: { [Op.in]: items.map(i => i.productId) }, status: "Active" } });
+  const offer = await readCatalogOffer();
   let subtotal = 0;
   const quantities = new Map();
   for (const item of items) {
@@ -54,7 +56,7 @@ export async function quoteCustomerShipping(customer, body) {
     if (!Array.isArray(variants)) throw shippingError("Invalid product options.");
     const variant = item.variant ? variants.find(v => v.label === item.variant) : variants[0];
     if (item.variant && !variant) throw shippingError("Choose an available product option.");
-    const price = cents(variant?.price ?? p.salePrice ?? p.price);
+    const price = cents(catalogUnitPrice(offer, p, variant));
     if (!Number.isSafeInteger(price) || price < 0) throw shippingError("Product pricing is unavailable.");
     subtotal += price * item.quantity;
   }

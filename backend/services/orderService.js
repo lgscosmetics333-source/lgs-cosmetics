@@ -1,10 +1,15 @@
-import { onlinePaymentAvailable } from "./razorpayService.js";
+import { onlinePaymentAvailable, pickupQrAvailable } from "./razorpayService.js";
 import { randomUUID } from "node:crypto";
 import { Op } from "sequelize";
 import { sequelize } from "../config/database.js";
 import { Product, Coupon, Order, OrderItem, OrderEvent, OrderEmail } from "../models/index.js";
+import { catalogUnitPrice, readCatalogOffer } from "./catalogOfferService.js";
 import { ekartEnabled, parcelForItems } from "./ekartClient.js";
 import { fixedDelivery, quoteFingerprint, verifyShippingQuote } from "./shippingQuoteService.js";
+
+export const pickupQrPaymentMethod = "pickup_razorpay_qr";
+const onlineMethods = ["upi", pickupQrPaymentMethod];
+const prepaidMethods = [...onlineMethods, "pickup_qr"];
 
 export const orderStatuses = ["Pending", "Confirmed", "Processing", "Shipped", "Out for delivery", "Ready for pickup", "Delivered", "Cancelled"];
 export const paymentStatuses = ["Awaiting payment", "Verification pending", "Awaiting collection", "Pay at store", "Paid", "Failed", "Refunded"];
@@ -25,11 +30,12 @@ export async function recordOrderEvent(order, note, transaction) {
 
 export async function createCustomerOrder(customer, body) {
   if (typeof body.checkoutKey !== "string" || !/^[a-f0-9-]{36}$/i.test(body.checkoutKey)) throw orderError("Invalid checkout request. Please refresh and try again.");
-  if (!["cod", "upi", "store", "pickup_qr"].includes(body.paymentMethod)) throw orderError("Choose a valid payment method.");
+  if (!["cod", "store", ...prepaidMethods].includes(body.paymentMethod)) throw orderError("Choose a valid payment method.");
   if (body.paymentMethod === "upi" && !onlinePaymentAvailable()) throw orderError("Online payment is temporarily unavailable. Please choose cash on delivery or store pickup.", 503);
+  if (body.paymentMethod === pickupQrPaymentMethod && !pickupQrAvailable()) throw orderError("Store pickup QR payments are currently unavailable.", 503);
   if (!["Delivery", "Pickup"].includes(body.deliveryMode)) throw orderError("Choose delivery or store pickup.");
   if (body.paymentMethod === "store" && body.deliveryMode !== "Pickup") throw orderError("Pay at store requires store pickup.");
-  if (body.paymentMethod === "pickup_qr" && body.deliveryMode !== "Pickup") throw orderError("Pickup QR payment requires store pickup.");
+  if (["pickup_qr", pickupQrPaymentMethod].includes(body.paymentMethod) && body.deliveryMode !== "Pickup") throw orderError("Pickup QR payment requires store pickup.");
   if (!Array.isArray(body.items) || !body.items.length || body.items.length > 50) throw orderError("Add between 1 and 50 items to your bag.");
   const name = String(body.name || "").trim(), phone = String(body.phone || "").replace(/[\s()-]/g, "");
   if (!name || name.length > 120 || !/^\+?\d{10,15}$/.test(phone)) throw orderError("Enter your name and a valid phone number.");
@@ -51,6 +57,7 @@ export async function createCustomerOrder(customer, body) {
     // A second request may have waited for the same inventory locks.
     const existing = await Order.findOne({ where: { checkoutKey: key }, transaction });
     if (existing) return existing;
+    const offer = await readCatalogOffer(transaction);
     const quantities = new Map(), snapshots = []; let subtotal = 0;
     for (const item of items) {
       const product = products.find((entry) => entry.id === item.productId);
@@ -60,13 +67,16 @@ export async function createCustomerOrder(customer, body) {
       if (!Array.isArray(variants)) throw orderError("Invalid product options.");
       const variant = item.variant ? variants.find((entry) => entry.label === item.variant) : variants[0];
       if (item.variant && !variant) throw orderError(`Choose an available option for ${product.name}.`);
-      const price = money(variant?.price ?? product.salePrice ?? product.price);
+      const price = money(catalogUnitPrice(offer, product, variant));
       if (!Number.isSafeInteger(price) || price < 0) throw orderError("Product pricing is unavailable.");
       const quantity = (quantities.get(product.id) || 0) + item.quantity;
       if (quantity > product.stock) throw orderError(`Only ${product.stock} units of ${product.name} are available.`, 409);
       quantities.set(product.id, quantity);
       subtotal += price * item.quantity;
       snapshots.push({ productId: product.id, productName: product.name, productImage: product.mainImage, variantLabel: variant?.label || null, price: price / 100, quantity: item.quantity, total: price * item.quantity / 100 });
+    }
+    if (body.expectedSubtotal != null && (typeof body.expectedSubtotal !== "number" || money(body.expectedSubtotal) !== subtotal)) {
+      throw orderError("Product prices changed. Refresh checkout to review the new prices before placing your order.", 409);
     }
     let discount = 0, coupon = null;
     if (body.couponCode) {
@@ -85,11 +95,11 @@ export async function createCustomerOrder(customer, body) {
         paymentMethod: body.paymentMethod, items, subtotal: subtotal / 100, discount: discount / 100, couponCode: coupon?.code, parcel }));
       shipping = money(deliveryQuote.shippingCharge);
     }
-    if (body.paymentMethod === "pickup_qr" && subtotal - discount + shipping <= 0) throw orderError("QR payment requires a positive order total. Please choose Pay at store.");
+    if (prepaidMethods.includes(body.paymentMethod) && subtotal - discount + shipping <= 0) throw orderError("Online payment requires a positive order total. Choose another payment method.");
     const order = await Order.create({ customerId: customer.id, checkoutKey: key, orderNumber: `LGS-${Date.now().toString(36).toUpperCase()}-${randomUUID().slice(0, 6).toUpperCase()}`,
       customerName: name, email: customer.email, phone, shippingAddress: body.deliveryMode === "Pickup" ? "Store pickup" : JSON.stringify(address), deliveryMode: body.deliveryMode,
       subtotal: subtotal / 100, discount: discount / 100, shippingCharge: shipping / 100, totalAmount: (subtotal - discount + shipping) / 100,
-      couponCode: coupon?.code || null, paymentMethod: body.paymentMethod, paymentStatus: ["upi", "pickup_qr"].includes(body.paymentMethod) ? "Awaiting payment" : body.paymentMethod === "store" ? "Pay at store" : "Awaiting collection", orderStatus: "Pending",
+      couponCode: coupon?.code || null, paymentMethod: body.paymentMethod, paymentStatus: prepaidMethods.includes(body.paymentMethod) ? "Awaiting payment" : body.paymentMethod === "store" ? "Pay at store" : "Awaiting collection", orderStatus: "Pending",
       ...(deliveryQuote ? { shippingDetails: { parcel: deliveryQuote.parcel, estimate: deliveryQuote.estimate, estimatedDays: deliveryQuote.estimatedDays, quotedCharge: deliveryQuote.shippingCharge } } : {}),
     }, { transaction });
     await OrderItem.bulkCreate(snapshots.map((item) => ({ ...item, orderId: order.id })), { transaction });
@@ -110,18 +120,18 @@ export async function updateOrder(id, body) {
     const status = body.orderStatus || order.orderStatus;
     if (status === "Cancelled" && order.shippingProvider === "Ekart" && order.shipmentState !== "Cancelled") throw orderError("Cancel the Ekart shipment before cancelling this order.", 409);
     const requestedPayment = body.paymentStatus || order.paymentStatus;
-    const payment = requestedPayment === "Pending" && order.paymentStatus === "Pending" ? (["upi", "pickup_qr"].includes(order.paymentMethod) ? "Awaiting payment" : order.paymentMethod === "store" ? "Pay at store" : "Awaiting collection") : requestedPayment;
+    const payment = requestedPayment === "Pending" && order.paymentStatus === "Pending" ? (prepaidMethods.includes(order.paymentMethod) ? "Awaiting payment" : order.paymentMethod === "store" ? "Pay at store" : "Awaiting collection") : requestedPayment;
     if (!orderStatuses.includes(status) || !paymentStatuses.includes(payment)) throw orderError("Choose a valid order and payment status.");
-    if (order.paymentMethod === "upi" && payment !== order.paymentStatus) throw orderError("Online payment status must be verified by the payment gateway.");
+    if (onlineMethods.includes(order.paymentMethod) && payment !== order.paymentStatus) throw orderError("Online payment status must be verified by the payment gateway.");
     if (status !== order.orderStatus && !(transitions[order.orderStatus] || []).includes(status)) throw orderError(`Cannot change ${order.orderStatus} to ${status}.`);
     if (order.orderStatus === "Cancelled" && payment !== order.paymentStatus && payment !== "Refunded") throw orderError("Cancelled orders can only be marked refunded.");
-    const allowedPayments = ["upi", "pickup_qr"].includes(order.paymentMethod) ? ["Awaiting payment", "Verification pending", "Paid", "Failed", "Refunded"] : order.paymentMethod === "store" ? ["Pay at store", "Paid", "Refunded"] : ["Awaiting collection", "Paid", "Refunded"];
+    const allowedPayments = prepaidMethods.includes(order.paymentMethod) ? ["Awaiting payment", "Verification pending", "Paid", "Failed", "Refunded"] : order.paymentMethod === "store" ? ["Pay at store", "Paid", "Refunded"] : ["Awaiting collection", "Paid", "Refunded"];
     if (!allowedPayments.includes(payment)) throw orderError("This payment status does not match the payment method.");
     if (order.paymentStatus === "Paid" && !["Paid", "Refunded"].includes(payment)) throw orderError("A collected payment cannot be changed back to unpaid.");
     if (payment === "Refunded" && !["Paid", "Refunded"].includes(order.paymentStatus)) throw orderError("Only a collected payment can be refunded.");
     if (order.deliveryMode === "Pickup" && ["Shipped", "Out for delivery"].includes(status)) throw orderError("Use Ready for pickup for store pickup orders.");
     if (order.deliveryMode !== "Pickup" && status === "Ready for pickup") throw orderError("This order needs delivery.");
-    if (["Shipped", "Out for delivery", "Ready for pickup", "Delivered"].includes(status) && ["upi", "pickup_qr"].includes(order.paymentMethod) && payment !== "Paid") throw orderError("Verify the UPI payment before fulfilling this order.");
+    if (["Shipped", "Out for delivery", "Ready for pickup", "Delivered"].includes(status) && prepaidMethods.includes(order.paymentMethod) && payment !== "Paid") throw orderError("Verify the UPI payment before fulfilling this order.");
     if (status === "Delivered" && payment !== "Paid") throw orderError("Confirm payment was collected before marking the order delivered.");
     const details = {};
     for (const [field, max] of Object.entries({ courierName: 100, trackingNumber: 150, trackingUrl: 1000 })) {

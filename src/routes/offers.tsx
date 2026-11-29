@@ -24,7 +24,7 @@ function OffersPage() {
   const [copyError, setCopyError] = useState("");
   const [sort, setSort] = useState("featured");
   const coupons = useQuery({ queryKey: ["available-coupons"], queryFn: () => customerRequest<{ data: Coupon[] }>("/api/coupons/available"), staleTime: 0, refetchInterval: 60_000 });
-  const products = adminProducts.filter(product => product.mrp > product.price).sort((a, b) => sort === "price" ? a.price - b.price : sort === "price-desc" ? b.price - a.price : 0);
+  const products = adminProducts.filter(product => Boolean(product.offerPercent) || product.mrp > product.price).sort((a, b) => sort === "price" ? a.price - b.price : sort === "price-desc" ? b.price - a.price : 0);
 
   async function copyCode(code: string) {
     setCopyError(""); setCopied("");

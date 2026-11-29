@@ -3,9 +3,49 @@ import { payForOrder } from "@/lib/razorpay";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, Circle, ExternalLink, Package, Truck } from "lucide-react";
 import { PageHero } from "./commerce";
-import { customerRequest, paymentLabel, readableAddress, useCustomer, type CustomerOrder } from "@/lib/customer-api";
+import { customerRequest, paymentLabel, pickupQrPaymentMethod, readableAddress, useCustomer, type CustomerOrder } from "@/lib/customer-api";
 import { formatINR } from "@/data/site";
 import { resolveImageUrl } from "@/lib/admin-api";
+
+type PickupQr = { imageUrl: string; expiresAt: number } | { paymentReceived: true };
+
+function PickupQrPayment({ order }: { order: CustomerOrder }) {
+  const qr = useQuery({
+    queryKey: ["pickup-payment-qr", order.id, order.orderNumber],
+    queryFn: () => customerRequest<{ data: PickupQr }>(
+      "/api/customer/orders/" + encodeURIComponent(order.orderNumber) + "/pickup-qr",
+      {},
+    ),
+    retry: false,
+    refetchInterval: (query) => {
+      const data = query.state.data?.data;
+      return data && "expiresAt" in data ? Math.max(1000, data.expiresAt * 1000 - Date.now() + 1000) : false;
+    },
+  });
+  const data = qr.data?.data;
+
+  return (
+    <section className="space-y-4 border bg-white p-5 sm:p-6" aria-labelledby="pickup-qr-title">
+      <h2 id="pickup-qr-title" className="text-2xl text-wine">Pay for store pickup</h2>
+      <p className="text-sm">Amount to pay <b>{formatINR(Number(order.totalAmount))}</b></p>
+      {qr.isError ? (
+        <p role="alert" className="text-sm">{qr.error.message}</p>
+      ) : data && "paymentReceived" in data ? (
+        <p role="status" className="text-sm">Razorpay received the payment. Waiting for your order status to update.</p>
+      ) : data && "imageUrl" in data && data.expiresAt * 1000 > Date.now() ? (
+        <>
+          <img src={data.imageUrl} alt="Scan the fixed-amount UPI QR for this pickup order" className="w-full max-w-xs" />
+          <p className="text-sm leading-6">Scan with PhonePe, Google Pay or another UPI app. Your order total is filled in automatically.</p>
+        </>
+      ) : <p role="status" className="text-sm">Loading your payment QR...</p>}
+      {!(data && "paymentReceived" in data) && (
+        <button type="button" onClick={() => void qr.refetch()} disabled={qr.isFetching} className="min-h-11 border border-wine px-4 text-sm text-wine disabled:opacity-50">
+          Refresh QR
+        </button>
+      )}
+    </section>
+  );
+}
 
 export function OrderContents({ order }: { order: CustomerOrder }) {
   return <div className="space-y-5">{order.items?.map((item) => <div key={item.id} className="flex gap-4 border-b pb-4">
@@ -37,12 +77,13 @@ export function CustomerOrderPage({ orderNumber }: { orderNumber: string }) {
       <div className="flex flex-wrap items-center justify-between gap-4 border bg-white p-6"><div><p className="text-xs uppercase tracking-wider text-muted-foreground">Current status</p><h2 className="mt-2 text-3xl text-wine">{order.orderStatus}</h2><p className="mt-3 text-sm">{paymentLabel(order.paymentMethod)} · <b>{order.paymentStatus}</b></p></div><button onClick={() => result.refetch()} className="min-h-11 border px-4 text-sm">Refresh status</button></div>
       {order.paymentMethod === "cod" && order.paymentStatus !== "Paid" && order.orderStatus !== "Cancelled" && <p className="border border-gold/40 bg-secondary p-5 text-sm leading-7">Pay {formatINR(Number(order.totalAmount))} when your parcel arrives. Payment will be marked received after collection.</p>}
       {order.paymentMethod === "upi" && !["Paid", "Refunded"].includes(order.paymentStatus) && order.orderStatus !== "Cancelled" && <div className="border bg-white p-5"><p className="text-sm">Payment is not yet confirmed. Your order is saved.</p><button disabled={paying || !options.data?.data.onlinePaymentAvailable} className="mt-3 border px-5 py-3 text-sm disabled:opacity-50" onClick={async () => { setPaying(true); setPaymentError(""); try { await payForOrder(order.orderNumber); await result.refetch(); } catch (error) { setPaymentError(error instanceof Error ? error.message : "Payment could not be completed."); } finally { setPaying(false); } }}>{options.data?.data.onlinePaymentAvailable ? "Pay securely with Razorpay" : "Online payments currently disabled"}</button>{paymentError && <p role="alert" className="mt-3 text-sm">{paymentError}</p>}</div>}
+      {order.deliveryMode === "Pickup" && order.paymentMethod === pickupQrPaymentMethod && !["Paid", "Refunded"].includes(order.paymentStatus) && !["Cancelled", "Delivered"].includes(order.orderStatus) && <PickupQrPayment order={order} />}
       {order.deliveryMode === "Pickup" && order.paymentMethod === "pickup_qr" && !["Paid", "Refunded"].includes(order.paymentStatus) && !["Cancelled", "Delivered"].includes(order.orderStatus) && <section className="space-y-4 border bg-white p-5 sm:p-6" aria-labelledby="pickup-payment-title">
         <h2 id="pickup-payment-title" className="text-2xl text-wine">Pay for store pickup</h2>
         <p className="text-sm leading-6">Order <b>{order.orderNumber}</b> · Amount to pay: <b>{formatINR(Number(order.totalAmount))}</b></p>
-        <img src="/store-pickup-qr.jpeg" alt="LGS Cosmetics store pickup UPI payment QR code" className="w-full max-w-xs" />
+        <img src="/store-pickup-phonepe-qr.jpeg" alt="LGS Cosmetics store pickup UPI payment QR code" className="w-full max-w-xs" />
         <p className="text-sm leading-6">Scan using a UPI app and enter the exact amount above. If you are using this phone, save the QR and open it in your UPI app if supported, or scan it from another device.</p>
-        <a href="/store-pickup-qr.jpeg" download="LGS-store-pickup-qr.jpeg" className="inline-flex min-h-11 items-center border border-wine px-4 text-sm text-wine">Download QR</a>
+        <a href="/store-pickup-phonepe-qr.jpeg" download="LGS-store-pickup-qr.jpeg" className="inline-flex min-h-11 items-center border border-wine px-4 text-sm text-wine">Download QR</a>
         <p className="text-sm leading-6">After paying, contact the store with your order number and UPI transaction ID. Please pay only once. The store will check the payment and update this order; paying does not automatically mark it paid.</p>
       </section>}
       <div className="grid items-start gap-6 lg:grid-cols-2">

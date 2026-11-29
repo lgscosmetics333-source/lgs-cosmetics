@@ -37,6 +37,7 @@ CUSTOMER_AUTH_SECRET=YOUR_DIFFERENT_RANDOM_AUTH_SECRET
 FRONTEND_URL=https://lgscosmetics.com
 CUSTOMER_AUTH_URL=https://lgscosmetics.com
 RAZORPAY_ENABLED=false
+RAZORPAY_PICKUP_QR_ENABLED=false
 RESEND_ENABLED=false
 RESEND_DOMAIN_VERIFIED=false
 EKART_ENABLED=false
@@ -47,6 +48,8 @@ Hostinger supplies `PORT`; remove any manually configured `PORT=5000`. The app l
 Use the same public origin for both authentication URLs, without a trailing slash. If the canonical domain changes, update these values and the canonical origin in `src/lib/seo.ts` together.
 
 For production images, set **`UPLOAD_DIR`** to an absolute, writable directory outside the deployment output which Hostinger preserves across releases. Restore the old backend's `uploads` files into this directory. If it is omitted, uploads are stored in the app's `backend/uploads` directory and may be replaced by the next deployment. Confirm persistence with Hostinger before accepting customer orders.
+
+To enable **Pay using store pickup QR**, enable QR Code API access for the Razorpay account, subscribe the existing Razorpay webhook to `qr_code.credited`, and set `RAZORPAY_PICKUP_QR_ENABLED=true` with Razorpay online payment configured. Each QR uses the order total after offers and coupons and accepts one payment.
 
 Existing database records and uploaded images are not in GitHub. Reuse the existing MySQL database credentials or migrate its data securely; the build does not seed or replace your products. Startup runs the existing application/auth schema initialization. Do not run the development seed script on a live customer database.
 
