@@ -5,6 +5,7 @@ import { orderError, pickupQrPaymentMethod, recordOrderEvent } from "./orderServ
 
 export const onlinePaymentAvailable = () => process.env.RAZORPAY_ENABLED === "true" && Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_WEBHOOK_SECRET) && (process.env.NODE_ENV !== "production" || process.env.RAZORPAY_KEY_ID.startsWith("rzp_live_"));
 export const pickupQrAvailable = () => onlinePaymentAvailable() && process.env.RAZORPAY_PICKUP_QR_ENABLED === "true";
+const pickupQrMethods = [pickupQrPaymentMethod, "store"];
 const qrIdPattern = /^qr_[a-zA-Z0-9]+$/;
 const orderAmount = (order) => Math.round(Number(order.totalAmount) * 100);
 export function validSignature(message, signature, secret) {
@@ -34,12 +35,13 @@ export async function initiatePickupQr(customerId, number) {
   return sequelize.transaction(async (transaction) => {
     const order = await Order.findOne({ where: { customerId, orderNumber: number }, transaction, lock: transaction.LOCK.UPDATE });
     if (!order) throw orderError("Order not found.", 404);
-    if (order.paymentMethod !== pickupQrPaymentMethod || order.deliveryMode !== "Pickup" ||
+    if (!pickupQrMethods.includes(order.paymentMethod) || order.deliveryMode !== "Pickup" ||
       ["Cancelled", "Delivered"].includes(order.orderStatus) || ["Paid", "Refunded"].includes(order.paymentStatus)) {
       throw orderError("This order cannot accept a QR payment.", 409);
     }
 
     const amount = orderAmount(order);
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw orderError("This order has no amount payable by QR.", 409);
     let qr;
     if (order.gatewayOrderId) {
       if (!qrIdPattern.test(order.gatewayOrderId)) throw orderError("The saved payment reference is invalid.", 409);
@@ -66,7 +68,9 @@ export async function initiatePickupQr(customerId, number) {
 async function applyPayment(payment, qrId) {
   return sequelize.transaction(async (transaction) => {
     const order = await Order.findOne({ where: { gatewayOrderId: qrId ?? payment.order_id }, transaction, lock: transaction.LOCK.UPDATE });
-    if (!order || order.paymentMethod !== (qrId ? pickupQrPaymentMethod : "upi")) return;
+    if (!order || (qrId
+      ? order.deliveryMode !== "Pickup" || !pickupQrMethods.includes(order.paymentMethod)
+      : order.paymentMethod !== "upi")) return;
     if (payment.currency !== "INR" || payment.amount !== orderAmount(order)) throw orderError("Payment amount does not match the order.");
     if (order.paymentStatus === "Paid" || order.paymentStatus === "Refunded") return;
     const status = payment.status === "captured" && payment.captured === true ? "Paid" : payment.status === "failed" ? "Failed" : "Verification pending";
