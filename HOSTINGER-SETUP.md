@@ -49,7 +49,7 @@ Use the same public origin for both authentication URLs, without a trailing slas
 
 For production images, set **`UPLOAD_DIR`** to an absolute, writable directory outside the deployment output which Hostinger preserves across releases. Restore the old backend's `uploads` files into this directory. If it is omitted, uploads are stored in the app's `backend/uploads` directory and may be replaced by the next deployment. Confirm persistence with Hostinger before accepting customer orders.
 
-To enable **Pay using store pickup QR** and **Show payment QR** on unpaid Pay at store orders, enable QR Code API access for the Razorpay account, subscribe the existing Razorpay webhook to `qr_code.credited`, and set `RAZORPAY_PICKUP_QR_ENABLED=true` with Razorpay online payment configured. Each QR uses the order total after offers and coupons and accepts one payment.
+To enable **Pay using store pickup QR**, enable QR Code API access for the Razorpay account, subscribe the existing Razorpay webhook to `qr_code.credited`, and set `RAZORPAY_PICKUP_QR_ENABLED=true` with Razorpay online payment configured. Each QR uses the order total after offers and coupons and accepts one payment.
 
 Existing database records and uploaded images are not in GitHub. Reuse the existing MySQL database credentials or migrate its data securely; the build does not seed or replace your products. Startup runs the existing application/auth schema initialization. Do not run the development seed script on a live customer database.
 
