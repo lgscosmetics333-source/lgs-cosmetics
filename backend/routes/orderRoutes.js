@@ -3,7 +3,7 @@ import { Router } from "express";
 import { Op } from "sequelize";
 import { Order, OrderItem, OrderEvent, OrderEmail } from "../models/index.js";
 import { requireAuth, requireAdmin } from "../middleware/auth.js";
-import { deleteOrder, updateOrder } from "../services/orderService.js";
+import { deleteOrder, orderDeletionBlockReason, updateOrder } from "../services/orderService.js";
 
 export const orderRoutes = Router();
 
@@ -15,7 +15,9 @@ orderRoutes.get("/", async (req, res, next) => {
     const q = String(req.query.q || "").trim();
     const where = q ? { [Op.or]: ["orderNumber", "customerName", "email", "phone"].map((field) => ({ [field]: { [Op.like]: `%${q}%` } })) } : {};
     const { rows, count } = await Order.findAndCountAll({ where, include, distinct: true, limit, offset: (page - 1) * limit, order: [["createdAt", "DESC"], [{ model: OrderEvent, as: "events" }, "id", "ASC"]] });
-    res.json({ success: true, data: rows, pagination: { page, limit, total: count, totalPages: Math.max(1, Math.ceil(count / limit)) }, notifications: { configured: emailConfigured() }, canDeleteOrders: req.user.role === "Super Admin" });
+    const canDeleteOrders = req.user.role === "Super Admin";
+    const deletableOrderIds = canDeleteOrders ? rows.filter((order) => !orderDeletionBlockReason(order)).map((order) => order.id) : [];
+    res.json({ success: true, data: rows, pagination: { page, limit, total: count, totalPages: Math.max(1, Math.ceil(count / limit)) }, notifications: { configured: emailConfigured() }, canDeleteOrders, deletableOrderIds });
   } catch (error) { next(error); }
 });
 orderRoutes.get("/:id", async (req, res, next) => {

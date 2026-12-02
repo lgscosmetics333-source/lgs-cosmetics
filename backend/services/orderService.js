@@ -123,17 +123,23 @@ async function releaseReservedStock(order, transaction) {
   order.stockReleased = true;
 }
 
+export function orderDeletionBlockReason(order) {
+  if (order.gatewayOrderId || order.paymentReference || ["Paid", "Refunded", "Verification pending"].includes(order.paymentStatus)) {
+    return "Orders with a payment record cannot be deleted.";
+  }
+  if (!["Pending", "Confirmed", "Processing", "Cancelled"].includes(order.orderStatus) ||
+      order.trackingNumber || order.shippingProvider || order.shipmentState) {
+    return "Orders with fulfillment or shipping history cannot be deleted.";
+  }
+  return null;
+}
+
 export async function deleteOrder(id) {
   return sequelize.transaction(async (transaction) => {
     const order = await Order.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
     if (!order) throw orderError("Order not found.", 404);
-    if (order.gatewayOrderId || order.paymentReference || ["Paid", "Refunded", "Verification pending"].includes(order.paymentStatus)) {
-      throw orderError("Orders with a payment record cannot be deleted.", 409);
-    }
-    if (!["Pending", "Confirmed", "Processing", "Cancelled"].includes(order.orderStatus) ||
-        order.trackingNumber || order.shippingProvider || order.shipmentState) {
-      throw orderError("Orders with fulfillment or shipping history cannot be deleted.", 409);
-    }
+    const reason = orderDeletionBlockReason(order);
+    if (reason) throw orderError(reason, 409);
     await releaseReservedStock(order, transaction);
     await order.destroy({ transaction });
   });

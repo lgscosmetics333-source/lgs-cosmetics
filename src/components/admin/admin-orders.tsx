@@ -11,14 +11,65 @@ import { EkartOrderShipping, EkartSettingsStatus } from "./ekart-shipping";
 const transitions: Record<string, string[]> = { Pending: ["Confirmed", "Cancelled"], Confirmed: ["Processing", "Cancelled"], Processing: ["Shipped", "Ready for pickup", "Cancelled"], Shipped: ["Out for delivery", "Delivered"], "Out for delivery": ["Delivered"], "Ready for pickup": ["Delivered"] };
 export function AdminOrdersPage() {
   const [page, setPage] = useState(1), [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<CustomerOrder | null>(null), [error, setError] = useState(""), [action, setAction] = useState<"save" | "delete" | null>(null);
+  const [selected, setSelected] = useState<CustomerOrder | null>(null), [error, setError] = useState(""), [action, setAction] = useState<"save" | "delete" | "bulk-delete" | null>(null);
+  const [checkedIds, setCheckedIds] = useState<number[]>([]);
+  const [deleteResult, setDeleteResult] = useState<{ deleted: number; failures: string[] } | null>(null);
   const busy = action !== null;
   const headers = () => ({ Authorization: `Bearer ${getAdminToken()}`, "Content-Type": "application/json" });
   const query = useQuery({ queryKey: ["admin-orders", page, search], queryFn: async () => {
     const response = await fetch(`${ADMIN_API_BASE}/api/orders?page=${page}&q=${encodeURIComponent(search)}`, { headers: headers() }); const result = await response.json();
     if (!response.ok) throw new Error(result.message || "Unable to load orders.");
-    return result as { data: CustomerOrder[]; pagination: { totalPages: number }; notifications: { configured: boolean }; canDeleteOrders: boolean };
+    return result as { data: CustomerOrder[]; pagination: { totalPages: number }; notifications: { configured: boolean }; canDeleteOrders: boolean; deletableOrderIds: number[] };
   }, refetchInterval: selected ? false : 15000 });
+  const deletableIds = query.data?.deletableOrderIds ?? [];
+  const checkedOrders = (query.data?.data ?? []).filter(order => checkedIds.includes(order.id) && deletableIds.includes(order.id));
+  const allChecked = deletableIds.length > 0 && checkedOrders.length === deletableIds.length;
+
+  function changePage(nextPage: number) {
+    setCheckedIds([]);
+    setPage(nextPage);
+  }
+
+  async function deleteRequest(id: number) {
+    const response = await fetch(`${ADMIN_API_BASE}/api/orders/${id}`, { method: "DELETE", headers: headers() });
+    if (!response.ok) {
+      const result = await response.json().catch(() => null);
+      throw new Error(result?.message || "Unable to delete order.");
+    }
+    setCheckedIds(ids => ids.filter(checkedId => checkedId !== id));
+    setSelected(order => order?.id === id ? null : order);
+  }
+
+  async function refreshOrderList() {
+    const refreshed = await query.refetch();
+    if (refreshed.data && page > refreshed.data.pagination.totalPages) {
+      changePage(refreshed.data.pagination.totalPages);
+    }
+  }
+
+  async function removeCheckedOrders() {
+    if (busy || !query.data?.canDeleteOrders || checkedOrders.length === 0) return;
+    const count = checkedOrders.length;
+    if (!window.confirm(`Permanently delete ${count} selected ${count === 1 ? "order" : "orders"}?`)) return;
+    setAction("bulk-delete");
+    setDeleteResult(null);
+    let deleted = 0;
+    const failures: string[] = [];
+    try {
+      for (const order of checkedOrders) {
+        try {
+          await deleteRequest(order.id);
+          deleted++;
+        } catch (err) {
+          failures.push(`${order.orderNumber}: ${err instanceof Error ? err.message : "Unable to delete order."}`);
+        }
+      }
+      setDeleteResult({ deleted, failures });
+      await refreshOrderList();
+    } finally {
+      setAction(null);
+    }
+  }
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!selected || busy) return;
     const body = Object.fromEntries(new FormData(event.currentTarget));
@@ -33,16 +84,8 @@ export function AdminOrdersPage() {
     setAction("delete");
     setError("");
     try {
-      const response = await fetch(`${ADMIN_API_BASE}/api/orders/${selected.id}`, { method: "DELETE", headers: headers() });
-      if (!response.ok) {
-        const result = await response.json();
-        throw new Error(result.message || "Unable to delete order.");
-      }
-      setSelected(null);
-      const refreshed = await query.refetch();
-      if (refreshed.data && page > refreshed.data.pagination.totalPages) {
-        setPage(refreshed.data.pagination.totalPages);
-      }
+      await deleteRequest(selected.id);
+      await refreshOrderList();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to delete order.");
     } finally {
@@ -59,10 +102,42 @@ export function AdminOrdersPage() {
   return <div className="space-y-6"><AdminPageHeader title="Orders" sub="Manage customer orders, payment collection and parcel tracking." />
     <EkartSettingsStatus />
     <PageCard><p className="text-sm">{query.data?.notifications.configured ? "Order emails are enabled. Sent means accepted by the email provider." : "Order emails are queued. Resend credentials and verified sending domain are required before sending."}</p></PageCard>
-    <div className="flex gap-3"><input aria-label="Search orders" placeholder="Search order, customer, email or phone" value={search} disabled={busy} onChange={e => { setSearch(e.target.value); setPage(1); }} className="h-11 min-w-0 flex-1 rounded border px-3" /><button className="rounded border px-4" onClick={() => query.refetch()}>Refresh</button></div>
+    <div className="flex gap-3"><input aria-label="Search orders" placeholder="Search order, customer, email or phone" value={search} disabled={busy} onChange={e => { setSearch(e.target.value); changePage(1); }} className="h-11 min-w-0 flex-1 rounded border px-3" /><button disabled={busy} className="rounded border px-4" onClick={() => query.refetch()}>Refresh</button></div>
     {query.isError && <p role="alert">{query.error.message}</p>}
-    <PageCard><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{["Order", "Customer", "Total", "Order status", "Payment", "Actions"].map(title => <th key={title} className="whitespace-nowrap border-b p-3">{title}</th>)}</tr></thead><tbody>{query.data?.data.map(order => <tr key={order.id}><td className="whitespace-nowrap border-b p-3">{order.orderNumber}<div className="mt-1 text-xs">{new Date(order.createdAt).toLocaleDateString("en-IN")}</div></td><td className="border-b p-3">{order.customerName}<div className="whitespace-nowrap text-xs">{order.phone}</div></td><td className="whitespace-nowrap border-b p-3">{formatINR(Number(order.totalAmount))}</td><td className="border-b p-3">{order.orderStatus}</td><td className="border-b p-3">{paymentLabel(order.paymentMethod)}<div className="mt-1 font-semibold">{order.paymentStatus}</div></td><td className="border-b p-3"><button disabled={busy} onClick={() => { setSelected(order); setError(""); }} className="whitespace-nowrap rounded border border-red-200 bg-red-50 px-4 py-2 text-red-900">Manage order</button></td></tr>)}</tbody></table>{query.isPending && <p className="p-5">Loading orders...</p>}{query.data?.data.length === 0 && <p className="p-5">No orders found.</p>}</div></PageCard>
-    <div className="flex items-center justify-center gap-4"><button disabled={busy || page <= 1} onClick={() => setPage(page - 1)} className="rounded border p-3 disabled:opacity-40">Previous</button><span>{page} / {query.data?.pagination.totalPages || 1}</span><button disabled={busy || page >= (query.data?.pagination.totalPages || 1)} onClick={() => setPage(page + 1)} className="rounded border p-3 disabled:opacity-40">Next</button></div>
+    <PageCard>
+      {query.data?.canDeleteOrders && (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <button type="button" disabled={busy || checkedOrders.length === 0} onClick={removeCheckedOrders} className="rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-900 disabled:opacity-50">
+            {action === "bulk-delete" ? "Deleting..." : `Delete selected (${checkedOrders.length})`}
+          </button>
+          <p className="text-xs text-stone-600">Only orders eligible for deletion can be selected.</p>
+        </div>
+      )}
+      {deleteResult && (
+        <div role="status" className="mb-4 text-sm">
+          <p>Deleted {deleteResult.deleted} {deleteResult.deleted === 1 ? "order" : "orders"}. {deleteResult.failures.length > 0 && `${deleteResult.failures.length} could not be deleted.`}</p>
+          {deleteResult.failures.length > 0 && (
+            <ul className="mt-2 list-disc pl-5 text-red-700">{deleteResult.failures.map(message => <li key={message}>{message}</li>)}</ul>
+          )}
+        </div>
+      )}
+      <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>
+        {query.data?.canDeleteOrders && (
+          <th scope="col" className="border-b p-3">
+            <input type="checkbox" aria-label="Select all eligible orders on this page" checked={allChecked} disabled={busy || deletableIds.length === 0} onChange={event => setCheckedIds(event.target.checked ? deletableIds : [])} />
+          </th>
+        )}
+        {["Order", "Customer", "Total", "Order status", "Payment", "Actions"].map(title => <th key={title} className="whitespace-nowrap border-b p-3">{title}</th>)}</tr></thead><tbody>{query.data?.data.map(order => <tr key={order.id}>
+        {query.data?.canDeleteOrders && (
+          <td className="border-b p-3">
+            <input type="checkbox" aria-label={`Select order ${order.orderNumber}`} disabled={busy || !deletableIds.includes(order.id)} checked={deletableIds.includes(order.id) && checkedIds.includes(order.id)} onChange={event => {
+              const checked = event.target.checked;
+              setCheckedIds(ids => checked ? [...ids, order.id] : ids.filter(id => id !== order.id));
+            }} />
+          </td>
+        )}
+        <td className="whitespace-nowrap border-b p-3">{order.orderNumber}<div className="mt-1 text-xs">{new Date(order.createdAt).toLocaleDateString("en-IN")}</div></td><td className="border-b p-3">{order.customerName}<div className="whitespace-nowrap text-xs">{order.phone}</div></td><td className="whitespace-nowrap border-b p-3">{formatINR(Number(order.totalAmount))}</td><td className="border-b p-3">{order.orderStatus}</td><td className="border-b p-3">{paymentLabel(order.paymentMethod)}<div className="mt-1 font-semibold">{order.paymentStatus}</div></td><td className="border-b p-3"><button disabled={busy} onClick={() => { setSelected(order); setError(""); }} className="whitespace-nowrap rounded border border-red-200 bg-red-50 px-4 py-2 text-red-900">Manage order</button></td></tr>)}</tbody></table>{query.isPending && <p className="p-5">Loading orders...</p>}{query.data?.data.length === 0 && <p className="p-5">No orders found.</p>}</div></PageCard>
+    <div className="flex items-center justify-center gap-4"><button disabled={busy || page <= 1} onClick={() => changePage(page - 1)} className="rounded border p-3 disabled:opacity-40">Previous</button><span>{page} / {query.data?.pagination.totalPages || 1}</span><button disabled={busy || page >= (query.data?.pagination.totalPages || 1)} onClick={() => changePage(page + 1)} className="rounded border p-3 disabled:opacity-40">Next</button></div>
     {selected && <section className="space-y-6 rounded-xl border bg-white p-5 sm:p-7">
       <div className="flex flex-wrap justify-between gap-3">
         <h2 className="text-2xl">{selected.orderNumber}</h2>
