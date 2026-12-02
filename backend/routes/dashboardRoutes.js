@@ -4,15 +4,16 @@ import { Order, Product } from "../models/index.js";
 import { requireAuth, requireAdmin } from "../middleware/auth.js";
 
 export const dashboardRoutes = Router();
+const paidOrders = { paymentStatus: "Paid", orderStatus: { [Op.ne]: "Cancelled" } };
 
 dashboardRoutes.get("/summary", requireAuth, requireAdmin, async (_req, res, next) => {
   try {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const [orders, todayOrders, sales, products, stock] = await Promise.all([
-      Order.count({ where: { orderStatus: { [Op.ne]: "Cancelled" } } }),
-      Order.count({ where: { createdAt: { [Op.gte]: startOfToday }, orderStatus: { [Op.ne]: "Cancelled" } } }),
-      Order.sum("totalAmount", { where: { orderStatus: { [Op.ne]: "Cancelled" } } }),
+      Order.count({ where: paidOrders }),
+      Order.count({ where: { ...paidOrders, createdAt: { [Op.gte]: startOfToday } } }),
+      Order.sum("totalAmount", { where: paidOrders }),
       Product.count(),
       Product.sum("stock"),
     ]);
@@ -29,7 +30,7 @@ dashboardRoutes.get("/report", requireAuth, requireAdmin, async (req, res, next)
     if (period === "month") start.setDate(now.getDate() - 29);
     if (period === "year") start.setMonth(now.getMonth() - 11, 1);
     start.setHours(0, 0, 0, 0);
-    const orders = await Order.findAll({ where: { createdAt: { [Op.gte]: start }, orderStatus: { [Op.ne]: "Cancelled" } }, attributes: ["createdAt", "totalAmount"] });
+    const orders = await Order.findAll({ where: { ...paidOrders, createdAt: { [Op.gte]: start } }, attributes: ["createdAt", "totalAmount"] });
     const buckets = new Map();
     for (const order of orders) {
       const date = new Date(order.createdAt);

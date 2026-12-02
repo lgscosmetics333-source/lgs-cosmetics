@@ -3,7 +3,7 @@ import { Router } from "express";
 import { Op } from "sequelize";
 import { Order, OrderItem, OrderEvent, OrderEmail } from "../models/index.js";
 import { requireAuth, requireAdmin } from "../middleware/auth.js";
-import { updateOrder } from "../services/orderService.js";
+import { deleteOrder, updateOrder } from "../services/orderService.js";
 
 export const orderRoutes = Router();
 
@@ -15,7 +15,7 @@ orderRoutes.get("/", async (req, res, next) => {
     const q = String(req.query.q || "").trim();
     const where = q ? { [Op.or]: ["orderNumber", "customerName", "email", "phone"].map((field) => ({ [field]: { [Op.like]: `%${q}%` } })) } : {};
     const { rows, count } = await Order.findAndCountAll({ where, include, distinct: true, limit, offset: (page - 1) * limit, order: [["createdAt", "DESC"], [{ model: OrderEvent, as: "events" }, "id", "ASC"]] });
-    res.json({ success: true, data: rows, pagination: { page, limit, total: count, totalPages: Math.max(1, Math.ceil(count / limit)) }, notifications: { configured: emailConfigured() } });
+    res.json({ success: true, data: rows, pagination: { page, limit, total: count, totalPages: Math.max(1, Math.ceil(count / limit)) }, notifications: { configured: emailConfigured() }, canDeleteOrders: req.user.role === "Super Admin" });
   } catch (error) { next(error); }
 });
 orderRoutes.get("/:id", async (req, res, next) => {
@@ -29,4 +29,12 @@ orderRoutes.put("/:id", async (req, res, next) => {
   try { await updateOrder(req.params.id, req.body); res.json({ success: true, data: await Order.findByPk(req.params.id, { include }) }); }
   catch (error) { next(error); }
 });
-orderRoutes.delete("/:id", (_req, res) => res.status(409).json({ success: false, message: "Cancel an order instead of deleting its payment and tracking history." }));
+orderRoutes.delete("/:id", async (req, res, next) => {
+  if (req.user.role !== "Super Admin") {
+    return res.status(403).json({ success: false, message: "Only a Super Admin can delete orders." });
+  }
+  try {
+    await deleteOrder(req.params.id);
+    res.json({ success: true });
+  } catch (error) { next(error); }
+});

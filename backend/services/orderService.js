@@ -112,6 +112,33 @@ export async function createCustomerOrder(customer, body) {
   }
 }
 
+async function releaseReservedStock(order, transaction) {
+  if (order.stockReleased || !order.customerId) return;
+  const items = await OrderItem.findAll({ where: { orderId: order.id }, transaction, order: [["productId", "ASC"]] });
+  for (const item of items) {
+    if (item.productId) {
+      await Product.increment("stock", { by: item.quantity, where: { id: item.productId }, transaction });
+    }
+  }
+  order.stockReleased = true;
+}
+
+export async function deleteOrder(id) {
+  return sequelize.transaction(async (transaction) => {
+    const order = await Order.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!order) throw orderError("Order not found.", 404);
+    if (order.gatewayOrderId || order.paymentReference || ["Paid", "Refunded", "Verification pending"].includes(order.paymentStatus)) {
+      throw orderError("Orders with a payment record cannot be deleted.", 409);
+    }
+    if (!["Pending", "Confirmed", "Processing", "Cancelled"].includes(order.orderStatus) ||
+        order.trackingNumber || order.shippingProvider || order.shipmentState) {
+      throw orderError("Orders with fulfillment or shipping history cannot be deleted.", 409);
+    }
+    await releaseReservedStock(order, transaction);
+    await order.destroy({ transaction });
+  });
+}
+
 export async function updateOrder(id, body) {
   return sequelize.transaction(async (transaction) => {
     const order = await Order.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
@@ -144,11 +171,7 @@ export async function updateOrder(id, body) {
     if (["Shipped", "Out for delivery"].includes(status) && (!details.courierName || !details.trackingNumber)) throw orderError("Enter the courier name and tracking/AWB number before shipping.");
     const changed = status !== order.orderStatus || payment !== order.paymentStatus || Object.entries(details).some(([field, value]) => (order[field] || null) !== value);
     if (!changed) return order;
-    if (status === "Cancelled" && !order.stockReleased && order.customerId) {
-      const items = await OrderItem.findAll({ where: { orderId: order.id }, transaction });
-      for (const item of items.sort((a, b) => a.productId - b.productId)) if (item.productId) await Product.increment("stock", { by: item.quantity, where: { id: item.productId }, transaction });
-      order.stockReleased = true;
-    }
+    if (status === "Cancelled") await releaseReservedStock(order, transaction);
     await order.update({ ...details, orderStatus: status, paymentStatus: payment, stockReleased: order.stockReleased }, { transaction });
     await recordOrderEvent(order, `${status}. ${payment === "Paid" ? "Payment received." : payment === "Refunded" ? "Payment refunded." : "Payment: " + payment + "."}`, transaction);
     return order;

@@ -1,36 +1,37 @@
 import { AdminPageHeader, PageCard } from "./admin-shell";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ADMIN_API_BASE } from "@/lib/admin-api";
 import { getAdminToken } from "@/lib/admin-session";
 
 type DashboardStats = { totalSales: number; totalOrders: number; todayOrders: number; totalProducts: number; totalStock: number };
+type SalesRow = { period: string; sales: number; orders: number };
+const refreshInterval = 15_000;
+
+async function loadDashboardData<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(`${ADMIN_API_BASE}/api/dashboard/${path}`, {
+    headers: { Authorization: `Bearer ${getAdminToken()}` },
+    cache: "no-store",
+    signal,
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.message || "Unable to load dashboard data.");
+  return payload.data;
+}
 
 export function DashboardPage() {
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [error, setError] = useState("");
   const [period, setPeriod] = useState<"week" | "month" | "year">("month");
-  const [report, setReport] = useState<{ period: string; sales: number; orders: number }[]>([]);
-  const [reportLoading, setReportLoading] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    fetch(`${ADMIN_API_BASE}/api/dashboard/summary`, { headers: { Authorization: `Bearer ${getAdminToken()}` } })
-      .then(async (response) => { const payload = await response.json(); if (!response.ok) throw new Error(payload?.message || "Unable to load dashboard stats."); return payload; })
-      .then((payload) => { if (active) setStats(payload.data); })
-      .catch((loadError) => { if (active) setError(loadError instanceof Error ? loadError.message : "Unable to load dashboard stats."); });
-    return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    setReportLoading(true);
-    fetch(`${ADMIN_API_BASE}/api/dashboard/report?period=${period}`, { headers: { Authorization: `Bearer ${getAdminToken()}` } })
-      .then((response) => response.json())
-      .then((payload) => { if (active) setReport(Array.isArray(payload?.data?.rows) ? payload.data.rows : []); })
-      .catch(() => { if (active) setReport([]); })
-      .finally(() => { if (active) setReportLoading(false); });
-    return () => { active = false; };
-  }, [period]);
+  const { data: stats, error } = useQuery({
+    queryKey: ["admin-dashboard-summary"],
+    queryFn: ({ signal }) => loadDashboardData<DashboardStats>("summary", signal),
+    refetchInterval: refreshInterval,
+  });
+  const { data: reportData, isPending: reportLoading, error: reportError } = useQuery({
+    queryKey: ["admin-dashboard-report", period],
+    queryFn: ({ signal }) => loadDashboardData<{ rows: SalesRow[] }>(`report?period=${period}`, signal),
+    refetchInterval: refreshInterval,
+  });
+  const report = reportData?.rows ?? [];
 
   function downloadReport() {
     const csv = [["Period", "Sales", "Orders"], ...report.map((row) => [row.period, String(row.sales), String(row.orders)])].map((row) => row.join(",")).join("\n");
@@ -39,9 +40,9 @@ export function DashboardPage() {
   }
 
   const cards = [
-    ["Total sales", stats ? `₹${stats.totalSales.toLocaleString("en-IN")}` : "—", "All non-cancelled orders"],
-    ["Total orders", stats?.totalOrders ?? "—", "Orders received"],
-    ["Today’s orders", stats?.todayOrders ?? "—", "Orders created today"],
+    ["Total sales", stats ? `₹${stats.totalSales.toLocaleString("en-IN")}` : "—", "From paid orders"],
+    ["Total orders", stats?.totalOrders ?? "—", "Paid orders"],
+    ["Today’s orders", stats?.todayOrders ?? "—", "Paid orders placed today"],
     ["Products", stats?.totalProducts ?? "—", `${stats?.totalStock ?? "—"} units in stock`],
   ];
   return (
@@ -61,7 +62,7 @@ export function DashboardPage() {
           </div>
         </div>
       </section>
-      {error && <p className="text-sm font-medium text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-sm font-medium text-red-600">{error.message}</p>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map(([label, value, note]) => (
           <PageCard key={label}>
@@ -73,9 +74,10 @@ export function DashboardPage() {
       </div>
       <PageCard>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><h3 className="text-lg font-semibold">Sales report</h3><p className="mt-1 text-sm text-stone-500">Live sales and order trends from the database.</p></div>
+          <div><h3 className="text-lg font-semibold">Sales report</h3><p className="mt-1 text-sm text-stone-500">Sales and order counts for paid orders.</p></div>
           <div className="flex gap-2"><select value={period} onChange={(event) => setPeriod(event.target.value as typeof period)} className="h-10 rounded-lg border px-3 text-sm"><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option></select><button type="button" onClick={downloadReport} disabled={!report.length} className="rounded-lg bg-[#7f1d1d] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Download CSV</button></div>
         </div>
+        {reportError && <p role="alert" className="mt-4 text-sm text-red-600">{reportError.message}</p>}
         {reportLoading ? <p className="mt-8 text-sm text-stone-500">Loading report...</p> : report.length === 0 ? <p className="mt-8 text-sm text-stone-500">No sales data for this period.</p> : <div className="mt-8 flex h-64 items-end gap-2 overflow-x-auto border-b border-l border-stone-200 px-3 pb-0">{report.map((row) => { const max = Math.max(...report.map((item) => item.sales), 1); const height = Math.max((row.sales / max) * 100, 4); return <div key={row.period} className="flex min-w-12 flex-1 flex-col items-center justify-end gap-2"><span className="text-[10px] text-stone-500">₹{row.sales.toLocaleString("en-IN")}</span><div title={`${row.period}: ₹${row.sales} (${row.orders} orders)`} className="w-full max-w-14 rounded-t-md bg-[#a32929] transition-all" style={{ height: `${height}%` }} /><span className="text-[10px] text-stone-500">{row.period}</span></div>; })}</div>}
       </PageCard>
     </div>
