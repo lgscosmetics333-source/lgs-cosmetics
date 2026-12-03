@@ -19,9 +19,10 @@ export function AdminOrdersPage() {
   const query = useQuery({ queryKey: ["admin-orders", page, search], queryFn: async () => {
     const response = await fetch(`${ADMIN_API_BASE}/api/orders?page=${page}&q=${encodeURIComponent(search)}`, { headers: headers() }); const result = await response.json();
     if (!response.ok) throw new Error(result.message || "Unable to load orders.");
-    return result as { data: CustomerOrder[]; pagination: { totalPages: number }; notifications: { configured: boolean }; canDeleteOrders: boolean; deletableOrderIds: number[] };
+    return result as { data: CustomerOrder[]; pagination: { totalPages: number }; notifications: { configured: boolean }; canDeleteOrders: boolean; deletableOrderIds: number[]; deletionBlockReasons?: Record<number, string> };
   }, refetchInterval: selected ? false : 15000 });
   const deletableIds = query.data?.deletableOrderIds ?? [];
+  const deletionBlockReasons = query.data?.deletionBlockReasons ?? {};
   const checkedOrders = (query.data?.data ?? []).filter(order => checkedIds.includes(order.id) && deletableIds.includes(order.id));
   const allChecked = deletableIds.length > 0 && checkedOrders.length === deletableIds.length;
 
@@ -134,6 +135,7 @@ export function AdminOrdersPage() {
               const checked = event.target.checked;
               setCheckedIds(ids => checked ? [...ids, order.id] : ids.filter(id => id !== order.id));
             }} />
+            {deletionBlockReasons[order.id] && <p className="mt-1 w-36 text-xs text-stone-600">{deletionBlockReasons[order.id]}</p>}
           </td>
         )}
         <td className="whitespace-nowrap border-b p-3">{order.orderNumber}<div className="mt-1 text-xs">{new Date(order.createdAt).toLocaleDateString("en-IN")}</div></td><td className="border-b p-3">{order.customerName}<div className="whitespace-nowrap text-xs">{order.phone}</div></td><td className="whitespace-nowrap border-b p-3">{formatINR(Number(order.totalAmount))}</td><td className="border-b p-3">{order.orderStatus}</td><td className="border-b p-3">{paymentLabel(order.paymentMethod)}<div className="mt-1 font-semibold">{order.paymentStatus}</div></td><td className="border-b p-3"><button disabled={busy} onClick={() => { setSelected(order); setError(""); }} className="whitespace-nowrap rounded border border-red-200 bg-red-50 px-4 py-2 text-red-900">Manage order</button></td></tr>)}</tbody></table>{query.isPending && <p className="p-5">Loading orders...</p>}{query.data?.data.length === 0 && <p className="p-5">No orders found.</p>}</div></PageCard>
@@ -143,7 +145,7 @@ export function AdminOrdersPage() {
         <h2 className="text-2xl">{selected.orderNumber}</h2>
         <div className="flex flex-wrap gap-2">
           {query.data?.canDeleteOrders && (
-            <button type="button" disabled={busy} onClick={removeOrder} className="rounded border border-red-200 bg-red-50 px-4 py-2 text-red-900 disabled:opacity-50">
+            <button type="button" disabled={busy || Boolean(deletionBlockReasons[selected.id])} onClick={removeOrder} className="rounded border border-red-200 bg-red-50 px-4 py-2 text-red-900 disabled:opacity-50">
               {action === "delete" ? "Deleting..." : "Delete order"}
             </button>
           )}
@@ -151,6 +153,7 @@ export function AdminOrdersPage() {
         </div>
       </div>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {deletionBlockReasons[selected.id] && <p className="text-sm text-stone-600">{deletionBlockReasons[selected.id]}</p>}
       <p className="break-words text-sm leading-7">{selected.customerName} · {selected.email}<br />{selected.phone}<br />{readableAddress(selected.shippingAddress)}</p>
       <EkartOrderShipping key={selected.id} order={selected} onUpdated={refreshSelected} />
       <form key={selected.updatedAt} onSubmit={save} className="grid gap-4 sm:grid-cols-2"><label className="grid gap-2 text-sm">Order status<select name="orderStatus" defaultValue={selected.orderStatus} className="h-11 rounded border px-3">{[selected.orderStatus, ...(transitions[selected.orderStatus] || []).filter(status => selected.deliveryMode === "Pickup" ? !["Shipped", "Out for delivery"].includes(status) : status !== "Ready for pickup")].map(status => <option key={status}>{status}</option>)}</select></label>
