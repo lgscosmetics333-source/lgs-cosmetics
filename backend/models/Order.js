@@ -19,6 +19,7 @@ export const Order = sequelize.define(
     paymentMethod: { type: DataTypes.STRING(50), allowNull: true, field: "payment_method" },
     paymentStatus: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "Pending", field: "payment_status" },
     orderStatus: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "Pending", field: "order_status" },
+    archivedAt: { type: DataTypes.DATE, allowNull: true, field: "archived_at" },
     notes: { type: DataTypes.TEXT, allowNull: true },
     deliveryMode: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "Delivery", field: "delivery_mode" },
     couponCode: { type: DataTypes.STRING(60), allowNull: true, field: "coupon_code" },

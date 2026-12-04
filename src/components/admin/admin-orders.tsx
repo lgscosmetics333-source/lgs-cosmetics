@@ -11,20 +11,24 @@ import { EkartOrderShipping, EkartSettingsStatus } from "./ekart-shipping";
 const transitions: Record<string, string[]> = { Pending: ["Confirmed", "Cancelled"], Confirmed: ["Processing", "Cancelled"], Processing: ["Shipped", "Ready for pickup", "Cancelled"], Shipped: ["Out for delivery", "Delivered"], "Out for delivery": ["Delivered"], "Ready for pickup": ["Delivered"] };
 export function AdminOrdersPage() {
   const [page, setPage] = useState(1), [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<CustomerOrder | null>(null), [error, setError] = useState(""), [action, setAction] = useState<"save" | "delete" | "bulk-delete" | null>(null);
+  const [archived, setArchived] = useState(false);
+  const [archiveFeedback, setArchiveFeedback] = useState<{ message: string; failed?: boolean } | null>(null);
+  const [selected, setSelected] = useState<CustomerOrder | null>(null), [error, setError] = useState(""), [action, setAction] = useState<"save" | "delete" | "bulk-delete" | "archive" | null>(null);
   const [checkedIds, setCheckedIds] = useState<number[]>([]);
   const [deleteResult, setDeleteResult] = useState<{ deleted: number; failures: string[] } | null>(null);
   const busy = action !== null;
   const headers = () => ({ Authorization: `Bearer ${getAdminToken()}`, "Content-Type": "application/json" });
-  const query = useQuery({ queryKey: ["admin-orders", page, search], queryFn: async () => {
-    const response = await fetch(`${ADMIN_API_BASE}/api/orders?page=${page}&q=${encodeURIComponent(search)}`, { headers: headers() }); const result = await response.json();
+  const query = useQuery({ queryKey: ["admin-orders", page, search, archived], queryFn: async () => {
+    const response = await fetch(`${ADMIN_API_BASE}/api/orders?page=${page}&archived=${archived}&q=${encodeURIComponent(search)}`, { headers: headers() }); const result = await response.json();
     if (!response.ok) throw new Error(result.message || "Unable to load orders.");
     return result as { data: CustomerOrder[]; pagination: { totalPages: number }; notifications: { configured: boolean }; canDeleteOrders: boolean; deletableOrderIds: number[]; deletionBlockReasons?: Record<number, string> };
   }, refetchInterval: selected ? false : 15000 });
   const deletableIds = query.data?.deletableOrderIds ?? [];
   const deletionBlockReasons = query.data?.deletionBlockReasons ?? {};
-  const checkedOrders = (query.data?.data ?? []).filter(order => checkedIds.includes(order.id) && deletableIds.includes(order.id));
-  const allChecked = deletableIds.length > 0 && checkedOrders.length === deletableIds.length;
+  const orders = query.data?.data ?? [];
+  const checkedOrders = orders.filter(order => checkedIds.includes(order.id));
+  const deletableCheckedOrders = checkedOrders.filter(order => deletableIds.includes(order.id));
+  const allChecked = orders.length > 0 && checkedOrders.length === orders.length;
 
   function changePage(nextPage: number) {
     setCheckedIds([]);
@@ -49,15 +53,15 @@ export function AdminOrdersPage() {
   }
 
   async function removeCheckedOrders() {
-    if (busy || !query.data?.canDeleteOrders || checkedOrders.length === 0) return;
-    const count = checkedOrders.length;
+    if (busy || !query.data?.canDeleteOrders || deletableCheckedOrders.length === 0) return;
+    const count = deletableCheckedOrders.length;
     if (!window.confirm(`Permanently delete ${count} selected ${count === 1 ? "order" : "orders"}?`)) return;
     setAction("bulk-delete");
     setDeleteResult(null);
     let deleted = 0;
     const failures: string[] = [];
     try {
-      for (const order of checkedOrders) {
+      for (const order of deletableCheckedOrders) {
         try {
           await deleteRequest(order.id);
           deleted++;
@@ -67,6 +71,33 @@ export function AdminOrdersPage() {
       }
       setDeleteResult({ deleted, failures });
       await refreshOrderList();
+    } finally {
+      setAction(null);
+    }
+  }
+  async function moveCheckedOrders() {
+    if (busy || !query.data?.canDeleteOrders || checkedOrders.length === 0) return;
+    const verb = archived ? "Restore" : "Archive";
+    if (!window.confirm(`${verb} ${checkedOrders.length} selected order(s)?`)) return;
+    setAction("archive");
+    setArchiveFeedback(null);
+    setDeleteResult(null);
+    try {
+      const response = await fetch(`${ADMIN_API_BASE}/api/orders/archive`, {
+        method: "PATCH",
+        headers: headers(),
+        body: JSON.stringify({ ids: checkedOrders.map(order => order.id), archived: !archived }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(result?.message || `Unable to ${verb.toLowerCase()} orders.`);
+      }
+      setCheckedIds([]);
+      setSelected(null);
+      setArchiveFeedback({ message: archived ? "Selected orders restored." : "Selected orders archived." });
+      await refreshOrderList();
+    } catch (err) {
+      setArchiveFeedback({ message: err instanceof Error ? err.message : "Unable to update orders.", failed: true });
     } finally {
       setAction(null);
     }
@@ -106,14 +137,32 @@ export function AdminOrdersPage() {
     <div className="flex gap-3"><input aria-label="Search orders" placeholder="Search order, customer, email or phone" value={search} disabled={busy} onChange={e => { setSearch(e.target.value); changePage(1); }} className="h-11 min-w-0 flex-1 rounded border px-3" /><button disabled={busy} className="rounded border px-4" onClick={() => query.refetch()}>Refresh</button></div>
     {query.isError && <p role="alert">{query.error.message}</p>}
     <PageCard>
-      {query.data?.canDeleteOrders && (
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <button type="button" disabled={busy || checkedOrders.length === 0} onClick={removeCheckedOrders} className="rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-900 disabled:opacity-50">
-            {action === "bulk-delete" ? "Deleting..." : `Delete selected (${checkedOrders.length})`}
-          </button>
-          <p className="text-xs text-stone-600">Only orders eligible for deletion can be selected.</p>
+      {(query.data?.canDeleteOrders || archived) && (
+        <div className="mb-4 flex flex-wrap gap-2" aria-label="Order views" role="group">
+          {[false, true].map(view => (
+            <button key={String(view)} type="button" disabled={busy} aria-pressed={archived === view}
+              className="rounded border px-4 py-2 text-sm aria-pressed:bg-red-50"
+              onClick={() => {
+                setArchived(view);
+                changePage(1);
+                setSelected(null);
+                setArchiveFeedback(null);
+                setDeleteResult(null);
+              }}>{view ? "Archived Orders" : "Orders"}</button>
+          ))}
         </div>
       )}
+      {query.data?.canDeleteOrders && (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <button type="button" disabled={busy || checkedOrders.length === 0} onClick={moveCheckedOrders} className="rounded border px-4 py-2 text-sm disabled:opacity-50">
+            {action === "archive" ? (archived ? "Restoring..." : "Archiving...") : `${archived ? "Restore" : "Archive"} selected (${checkedOrders.length})`}
+          </button>
+          {!archived && <button type="button" disabled={busy || deletableCheckedOrders.length === 0} onClick={removeCheckedOrders} className="rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-900 disabled:opacity-50">
+            {action === "bulk-delete" ? "Deleting..." : `Delete eligible selected (${deletableCheckedOrders.length})`}
+          </button>}
+        </div>
+      )}
+      {archiveFeedback && <p role={archiveFeedback.failed ? "alert" : "status"} className="mb-4 text-sm">{archiveFeedback.message}</p>}
       {deleteResult && (
         <div role="status" className="mb-4 text-sm">
           <p>Deleted {deleteResult.deleted} {deleteResult.deleted === 1 ? "order" : "orders"}. {deleteResult.failures.length > 0 && `${deleteResult.failures.length} could not be deleted.`}</p>
@@ -125,13 +174,13 @@ export function AdminOrdersPage() {
       <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>
         {query.data?.canDeleteOrders && (
           <th scope="col" className="border-b p-3">
-            <input type="checkbox" aria-label="Select all eligible orders on this page" checked={allChecked} disabled={busy || deletableIds.length === 0} onChange={event => setCheckedIds(event.target.checked ? deletableIds : [])} />
+            <input type="checkbox" aria-label="Select all orders on this page" checked={allChecked} disabled={busy || orders.length === 0} onChange={event => setCheckedIds(event.target.checked ? orders.map(order => order.id) : [])} />
           </th>
         )}
         {["Order", "Customer", "Total", "Order status", "Payment", "Actions"].map(title => <th key={title} className="whitespace-nowrap border-b p-3">{title}</th>)}</tr></thead><tbody>{query.data?.data.map(order => <tr key={order.id}>
         {query.data?.canDeleteOrders && (
           <td className="border-b p-3">
-            <input type="checkbox" aria-label={`Select order ${order.orderNumber}`} disabled={busy || !deletableIds.includes(order.id)} checked={deletableIds.includes(order.id) && checkedIds.includes(order.id)} onChange={event => {
+            <input type="checkbox" aria-label={`Select order ${order.orderNumber}`} disabled={busy} checked={checkedIds.includes(order.id)} onChange={event => {
               const checked = event.target.checked;
               setCheckedIds(ids => checked ? [...ids, order.id] : ids.filter(id => id !== order.id));
             }} />
@@ -144,7 +193,7 @@ export function AdminOrdersPage() {
       <div className="flex flex-wrap justify-between gap-3">
         <h2 className="text-2xl">{selected.orderNumber}</h2>
         <div className="flex flex-wrap gap-2">
-          {query.data?.canDeleteOrders && (
+          {query.data?.canDeleteOrders && !archived && (
             <button type="button" disabled={busy || Boolean(deletionBlockReasons[selected.id])} onClick={removeOrder} className="rounded border border-red-200 bg-red-50 px-4 py-2 text-red-900 disabled:opacity-50">
               {action === "delete" ? "Deleting..." : "Delete order"}
             </button>
