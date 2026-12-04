@@ -32,6 +32,7 @@ export function DashboardPage() {
     refetchInterval: refreshInterval,
   });
   const report = reportData?.rows ?? [];
+  const maxSales = Math.max(...report.map((row) => row.sales), 1);
 
   function downloadReport() {
     const csv = [["Period", "Sales", "Orders"], ...report.map((row) => [row.period, String(row.sales), String(row.orders)])].map((row) => row.join(",")).join("\n");
@@ -78,7 +79,22 @@ export function DashboardPage() {
           <div className="flex gap-2"><select value={period} onChange={(event) => setPeriod(event.target.value as typeof period)} className="h-10 rounded-lg border px-3 text-sm"><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option></select><button type="button" onClick={downloadReport} disabled={!report.length} className="rounded-lg bg-[#7f1d1d] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Download CSV</button></div>
         </div>
         {reportError && <p role="alert" className="mt-4 text-sm text-red-600">{reportError.message}</p>}
-        {reportLoading ? <p className="mt-8 text-sm text-stone-500">Loading report...</p> : report.length === 0 ? <p className="mt-8 text-sm text-stone-500">No sales data for this period.</p> : <div className="mt-8 flex h-64 items-end gap-2 overflow-x-auto border-b border-l border-stone-200 px-3 pb-0">{report.map((row) => { const max = Math.max(...report.map((item) => item.sales), 1); const height = Math.max((row.sales / max) * 100, 4); return <div key={row.period} className="flex min-w-12 flex-1 flex-col items-center justify-end gap-2"><span className="text-[10px] text-stone-500">₹{row.sales.toLocaleString("en-IN")}</span><div title={`${row.period}: ₹${row.sales} (${row.orders} orders)`} className="w-full max-w-14 rounded-t-md bg-[#a32929] transition-all" style={{ height: `${height}%` }} /><span className="text-[10px] text-stone-500">{row.period}</span></div>; })}</div>}
+        {reportLoading ? (
+          <p className="mt-8 text-sm text-stone-500">Loading report...</p>
+        ) : report.length === 0 ? (
+          <p className="mt-8 text-sm text-stone-500">No sales data for this period.</p>
+        ) : (
+          <div className="mt-8 flex h-64 gap-3 overflow-x-auto border-b border-l border-stone-200 px-3 pb-2">
+            {report.map((row) => (
+              <div key={row.period} className="flex h-full min-w-24 flex-1 flex-col items-center justify-end gap-1">
+                <span className="text-xs font-medium text-stone-800">{row.sales.toLocaleString("en-IN", { style: "currency", currency: "INR" })}</span>
+                <div aria-hidden="true" className="w-full max-w-14 shrink-0 rounded-t-md bg-[#a32929]" style={{ height: (row.sales / maxSales) * 75 + "%" }} />
+                <span className="text-xs text-stone-700">{row.period}</span>
+                <span className="text-xs text-stone-500">{row.orders} {row.orders === 1 ? "order" : "orders"}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </PageCard>
     </div>
   );
