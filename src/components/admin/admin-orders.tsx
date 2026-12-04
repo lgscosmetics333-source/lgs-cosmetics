@@ -75,10 +75,12 @@ export function AdminOrdersPage() {
       setAction(null);
     }
   }
-  async function moveCheckedOrders() {
-    if (busy || !query.data?.canDeleteOrders || checkedOrders.length === 0) return;
+  async function moveOrders(ordersToMove: CustomerOrder[]) {
+    const [firstOrder] = ordersToMove;
+    if (busy || !query.data?.canDeleteOrders || !firstOrder) return;
     const verb = archived ? "Restore" : "Archive";
-    if (!window.confirm(`${verb} ${checkedOrders.length} selected order(s)?`)) return;
+    const target = ordersToMove.length === 1 ? `order ${firstOrder.orderNumber}` : `${ordersToMove.length} selected orders`;
+    if (!window.confirm(`${verb} ${target}?`)) return;
     setAction("archive");
     setArchiveFeedback(null);
     setDeleteResult(null);
@@ -86,7 +88,7 @@ export function AdminOrdersPage() {
       const response = await fetch(`${ADMIN_API_BASE}/api/orders/archive`, {
         method: "PATCH",
         headers: headers(),
-        body: JSON.stringify({ ids: checkedOrders.map(order => order.id), archived: !archived }),
+        body: JSON.stringify({ ids: ordersToMove.map(order => order.id), archived: !archived }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => null);
@@ -154,7 +156,7 @@ export function AdminOrdersPage() {
       )}
       {query.data?.canDeleteOrders && (
         <div className="mb-4 flex flex-wrap items-center gap-3">
-          <button type="button" disabled={busy || checkedOrders.length === 0} onClick={moveCheckedOrders} className="rounded border px-4 py-2 text-sm disabled:opacity-50">
+          <button type="button" disabled={busy || checkedOrders.length === 0} onClick={() => moveOrders(checkedOrders)} className="rounded border px-4 py-2 text-sm disabled:opacity-50">
             {action === "archive" ? (archived ? "Restoring..." : "Archiving...") : `${archived ? "Restore" : "Archive"} selected (${checkedOrders.length})`}
           </button>
           {!archived && <button type="button" disabled={busy || deletableCheckedOrders.length === 0} onClick={removeCheckedOrders} className="rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-900 disabled:opacity-50">
@@ -193,8 +195,13 @@ export function AdminOrdersPage() {
       <div className="flex flex-wrap justify-between gap-3">
         <h2 className="text-2xl">{selected.orderNumber}</h2>
         <div className="flex flex-wrap gap-2">
-          {query.data?.canDeleteOrders && !archived && (
-            <button type="button" disabled={busy || Boolean(deletionBlockReasons[selected.id])} onClick={removeOrder} className="rounded border border-red-200 bg-red-50 px-4 py-2 text-red-900 disabled:opacity-50">
+          {query.data?.canDeleteOrders && (
+            <button type="button" disabled={busy} onClick={() => moveOrders([selected])} className="rounded border px-4 py-2 disabled:opacity-50">
+              {archived ? "Restore order" : "Archive order"}
+            </button>
+          )}
+          {query.data?.canDeleteOrders && !archived && deletableIds.includes(selected.id) && (
+            <button type="button" disabled={busy} onClick={removeOrder} className="rounded border border-red-200 bg-red-50 px-4 py-2 text-red-900 disabled:opacity-50">
               {action === "delete" ? "Deleting..." : "Delete order"}
             </button>
           )}
